@@ -41,7 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 // ── Apple 风设计 token ─────────────────────────────────────────────
@@ -138,6 +141,36 @@ class MainActivity : ComponentActivity() {
         var showBrowse by remember { mutableStateOf(false) }
         var showNameDialog by remember { mutableStateOf(false) }
         var nameDraft by remember { mutableStateOf("") }
+        // 自更新状态
+        var checking by remember { mutableStateOf(false) }
+        var updateInfo by remember { mutableStateOf<Updater.Release?>(null) }
+        var updateMsg by remember { mutableStateOf("") }
+        var downloading by remember { mutableStateOf(false) }
+        var progress by remember { mutableStateOf(0) }
+        val ctx = this@MainActivity
+        fun checkUpdate() {
+            if (checking) return
+            checking = true; updateMsg = "检查中…"; updateInfo = null
+            val local = Updater.localCode(ctx)
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                val r = Updater.check(local)
+                checking = false
+                r.onSuccess { rel ->
+                    if (rel == null) updateMsg = "已是最新版本"
+                    else { updateInfo = rel; updateMsg = "" }
+                }.onFailure { updateMsg = "检查失败：${it.message ?: "网络错误"}" }
+            }
+        }
+        fun doDownload(rel: Updater.Release) {
+            if (downloading) return
+            downloading = true; progress = 0; updateMsg = "下载中…"
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                val r = Updater.download(ctx, rel.apkUrl!!) { progress = it }
+                downloading = false
+                r.onSuccess { apk -> Updater.install(ctx, apk); updateMsg = "准备安装…" }
+                 .onFailure { updateMsg = "下载失败：${it.message ?: "错误"}" }
+            }
+        }
         // 从系统目录选择器返回时会 resume，此时重读授权状态
         val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
         DisposableEffect(lifecycleOwner) {
@@ -200,16 +233,65 @@ class MainActivity : ComponentActivity() {
                         letterSpacing = 0.2.sp
                     )
                     Spacer(Modifier.height(10.dp))
-                    // 浏览入口
-                    Text(
-                        "历史录音",
-                        fontSize = 14.sp,
-                        color = AccentBlue,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showBrowse = true }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    // 浏览入口 + 检查更新
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "历史录音",
+                            fontSize = 14.sp,
+                            color = AccentBlue,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showBrowse = true }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                        Text(
+                            "·",
+                            fontSize = 14.sp,
+                            color = Hairline,
+                            modifier = Modifier.padding(horizontal = 2.dp)
+                        )
+                        Text(
+                            if (checking) "检查中…" else "检查更新",
+                            fontSize = 14.sp,
+                            color = AccentBlue,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { checkUpdate() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    // 更新提示：发现新版 / 下载进度 / 结果消息
+                    if (updateInfo != null || updateMsg.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Surface),
+                            shape = RoundedCornerShape(12.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        ) {
+                            Column(Modifier.padding(14.dp)) {
+                                if (updateInfo != null) {
+                                    val rel = updateInfo!!
+                                    Text("发现新版本 ${rel.tag}", fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold, color = Ink)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        if (downloading) "下载中 $progress%"
+                                        else "点击下载并安装",
+                                        fontSize = 13.sp, color = SubInk
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    AppleButton("更新", AccentBlue, Color.White, 40) {
+                                        doDownload(rel)
+                                    }
+                                } else {
+                                    Text(updateMsg, fontSize = 13.sp, color = SubInk)
+                                }
+                            }
+                        }
+                    }
 
                     Spacer(Modifier.height(36.dp))
 
