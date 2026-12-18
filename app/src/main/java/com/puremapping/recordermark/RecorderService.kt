@@ -1,5 +1,6 @@
 package com.puremapping.recordermark
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -27,12 +28,16 @@ class RecorderService : Service() {
     private var recorder: MediaRecorder? = null
     private var startedAtElapsed = 0L
     private var lastResultMsg = ""
+    private var scheduledEndMs = 0L   // 定时结束时刻（wall clock），0=未设定
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> startRecording()
+            ACTION_START -> startRecording(
+                intent.getLongExtra(EXTRA_RELATIVE_MIN, 0L),
+                intent.getLongExtra(EXTRA_ABSOLUTE_MS, 0L),
+            )
             ACTION_MARK -> {
                 // 从通知栏打点（无文字，UI 里可补）
                 State.addMark(SystemClock.elapsedRealtime() - startedAtElapsed, "")
@@ -42,7 +47,7 @@ class RecorderService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startRecording() {
+    private fun startRecording(relativeMin: Long = 0L, absoluteMs: Long = 0L) {
         if (recorder != null) return
         createChannel()
         startForeground(NOTIF_ID, buildNotification(), serviceType())
@@ -71,9 +76,55 @@ class RecorderService : Service() {
         liveRecorder = r
         startedAtElapsed = SystemClock.elapsedRealtime()
         State.setRecording(true)
+
+        // 定时结束：绝对时刻优先，其次是相对时长。两者都合法时取较早的那个。
+        val now = System.currentTimeMillis()
+        val relEnd = if (relativeMin > 0) now + relativeMin * 60_000L else 0L
+        val chosen = when {
+            absoluteMs > now && relEnd > 0L -> minOf(absoluteMs, relEnd)
+            absoluteMs > now -> absoluteMs
+            relEnd > 0L -> relEnd
+            else -> 0L
+        }
+        if (chosen > 0L) {
+            scheduledEndMs = chosen
+            scheduleStop(chosen)
+        }
+    }
+
+    /** 用 AlarmManager 设精确闹钟；锁屏/后台也能触发 ACTION_STOP */
+    private fun scheduleStop(atMs: Long) {
+        try {
+            val pi = PendingIntent.getService(
+                this, 3,
+                Intent(this, RecorderService::class.java).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi)
+            else
+                am.setExact(AlarmManager.RTC_WAKEUP, atMs, pi)
+        } catch (e: Exception) {
+            State.setError("定时结束设置失败: ${e.message}")
+        }
+    }
+
+    private fun cancelScheduledStop() {
+        if (scheduledEndMs == 0L) return
+        scheduledEndMs = 0L
+        try {
+            val pi = PendingIntent.getService(
+                this, 3,
+                Intent(this, RecorderService::class.java).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            (getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pi)
+        } catch (_: Exception) {}
     }
 
     private fun stopRecording(userName: String? = null) {
+        cancelScheduledStop()
         val r = recorder ?: return
         val durationMs = SystemClock.elapsedRealtime() - startedAtElapsed
         recorder = null
@@ -179,7 +230,11 @@ class RecorderService : Service() {
             PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("录音中")
-            .setContentText("点击「打点」记录重点，或停止结束")
+            .setContentText(
+                if (scheduledEndMs > 0L)
+                    "计划结束 " + SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(scheduledEndMs))
+                else "点击「打点」记录重点，或停止结束"
+            )
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setContentIntent(open)
@@ -203,6 +258,8 @@ class RecorderService : Service() {
         const val ACTION_MARK = "com.puremapping.recordermark.MARK"
         const val ACTION_STOP = "com.puremapping.recordermark.STOP"
         const val EXTRA_NAME = "extra_name"
+        const val EXTRA_RELATIVE_MIN = "extra_relative_min"
+        const val EXTRA_ABSOLUTE_MS = "extra_absolute_ms"
 
         /** 供 UI 读实时振幅（波形用）。未录音时返回 0。 */
         @Volatile
@@ -212,8 +269,16 @@ class RecorderService : Service() {
             liveRecorder?.maxAmplitude ?: 0
         } catch (_: Exception) { 0 }
 
-        fun start(ctx: Context) = ctx.startForegroundService(
-            Intent(ctx, RecorderService::class.java).setAction(ACTION_START))
+        fun start(
+            ctx: Context,
+            relativeMin: Long = 0L,
+            absoluteMs: Long = 0L,
+        ) = ctx.startForegroundService(
+            Intent(ctx, RecorderService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_RELATIVE_MIN, relativeMin)
+                .putExtra(EXTRA_ABSOLUTE_MS, absoluteMs)
+        )
         fun mark(ctx: Context) = ctx.startService(
             Intent(ctx, RecorderService::class.java).setAction(ACTION_MARK))
         fun stop(ctx: Context, name: String? = null) = ctx.startService(

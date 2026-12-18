@@ -147,6 +147,11 @@ class MainActivity : ComponentActivity() {
         var updateMsg by remember { mutableStateOf("") }
         var downloading by remember { mutableStateOf(false) }
         var progress by remember { mutableStateOf(0) }
+        // 定时结束：0=不设；1=相对时长；2=绝对时刻
+        var timerMode by remember { mutableStateOf(0) }
+        var timerMinutes by remember { mutableStateOf("30") }
+        var timerHour by remember { mutableStateOf("21") }
+        var timerMinute by remember { mutableStateOf("00") }
         val ctx = this@MainActivity
         fun checkUpdate() {
             if (checking) return
@@ -306,7 +311,76 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(20.dp))
 
                     Waveform(recording = isRec)
-                    Spacer(Modifier.height(32.dp))
+                    Spacer(Modifier.height(24.dp))
+
+                    // 定时结束设置（仅录音前可改）
+                    if (!isRec) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Surface),
+                            shape = RoundedCornerShape(14.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        ) {
+                            Column(Modifier.padding(16.dp)) {
+                                Text("定时结束", fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold, color = Ink)
+                                Spacer(Modifier.height(10.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    listOf("不设", "相对时长", "绝对时刻").forEachIndexed { idx, label ->
+                                        val selected = timerMode == idx
+                                        Text(
+                                            label,
+                                            fontSize = 13.sp,
+                                            color = if (selected) Color.White else SubInk,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (selected) AccentBlue else CanvasBG)
+                                                .clickable { timerMode = idx; tap(ctx, 10) }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                }
+                                if (timerMode == 1) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("录制", fontSize = 13.sp, color = SubInk)
+                                        Spacer(Modifier.width(8.dp))
+                                        androidx.compose.material3.OutlinedTextField(
+                                            value = timerMinutes,
+                                            onValueChange = { timerMinutes = it.filter { c -> c.isDigit() }.take(3) },
+                                            singleLine = true,
+                                            modifier = Modifier.width(80.dp),
+                                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("分钟后自动停止", fontSize = 13.sp, color = SubInk)
+                                    }
+                                } else if (timerMode == 2) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        androidx.compose.material3.OutlinedTextField(
+                                            value = timerHour,
+                                            onValueChange = { timerHour = it.filter { c -> c.isDigit() }.take(2) },
+                                            singleLine = true,
+                                            modifier = Modifier.width(64.dp),
+                                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                                        )
+                                        Text(":", fontSize = 16.sp, color = SubInk)
+                                        androidx.compose.material3.OutlinedTextField(
+                                            value = timerMinute,
+                                            onValueChange = { timerMinute = it.filter { c -> c.isDigit() }.take(2) },
+                                            singleLine = true,
+                                            modifier = Modifier.width(64.dp),
+                                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("到点自动停止（过则次日）", fontSize = 12.sp, color = SubInk)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(20.dp))
+                    }
 
                     if (!isRec) {
                         AppleButton("开始录音", AccentRed, Color.White, 64) {
@@ -319,7 +393,26 @@ class MainActivity : ComponentActivity() {
                             markCount = 0
                             isRec = true
                             tap(this@MainActivity, 20)
-                            RecorderService.start(this@MainActivity)
+                            // 定时结束：两种模式算出要传给 Service 的参数
+                            var rel = 0L
+                            var abs = 0L
+                            if (timerMode == 1) {
+                                rel = timerMinutes.toLongOrNull()?.takeIf { it > 0 } ?: 0L
+                            } else if (timerMode == 2) {
+                                val h = timerHour.toIntOrNull()
+                                val m = timerMinute.toIntOrNull()
+                                if (h != null && m != null && h in 0..23 && m in 0..59) {
+                                    val cal = java.util.Calendar.getInstance().apply {
+                                        set(java.util.Calendar.HOUR_OF_DAY, h)
+                                        set(java.util.Calendar.MINUTE, m)
+                                        set(java.util.Calendar.SECOND, 0)
+                                    }
+                                    var end = cal.timeInMillis
+                                    if (end <= System.currentTimeMillis()) end += 24 * 60 * 60 * 1000L
+                                    abs = end
+                                }
+                            }
+                            RecorderService.start(this@MainActivity, rel, abs)
                         }
                     } else {
                         AppleButton("打点", MarkBlue, Color.White, 64) {
