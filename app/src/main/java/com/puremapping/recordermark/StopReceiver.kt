@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 
 /**
  * 定时结束的闹钟接收器。
@@ -14,6 +15,7 @@ import android.os.Build
  */
 class StopReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        Log.i("RecorderMark", "ALARM_RECEIVED - 定时结束闹钟触发")
         val i = Intent(context, RecorderService::class.java).setAction(RecorderService.ACTION_STOP)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.startForegroundService(i)

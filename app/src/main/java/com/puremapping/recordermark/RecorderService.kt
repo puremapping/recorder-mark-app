@@ -13,6 +13,7 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -89,6 +90,7 @@ class RecorderService : Service() {
         if (chosen > 0L) {
             scheduledEndMs = chosen
             scheduleStop(chosen)
+            Log.i(TAG, "TIMER_SET relativeMin=$relativeMin absoluteMs=$absoluteMs chosen=$chosen")
             val endText = "已设定时结束：" + SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(chosen))
             State.scheduledEndText = endText
             State.setResult(endText)
@@ -127,8 +129,9 @@ class RecorderService : Service() {
     }
 
     private fun stopRecording(userName: String? = null) {
+        Log.i(TAG, "STOP_CALLED scheduledEnd=$scheduledEndMs recorderAlive=${recorder != null}")
         cancelScheduledStop()
-        val r = recorder ?: return
+        val r = recorder ?: run { Log.w(TAG, "STOP_NO_RECORDER - 闹钟触发但录音已不在"); return }
         val durationMs = SystemClock.elapsedRealtime() - startedAtElapsed
         recorder = null
         liveRecorder = null
@@ -256,6 +259,7 @@ class RecorderService : Service() {
 
     companion object {
         const val CHANNEL_ID = "recorder"
+        const val TAG = "RecorderMark"
         const val NOTIF_ID = 1001
         const val ACTION_START = "com.puremapping.recordermark.START"
         const val ACTION_MARK = "com.puremapping.recordermark.MARK"
