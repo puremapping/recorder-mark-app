@@ -97,7 +97,7 @@ class RecorderService : Service() {
         }
     }
 
-    /** 用 AlarmManager 设精确闹钟；锁屏/后台也能触发 ACTION_STOP */
+    /** 用 AlarmManager 设闹钟；锁屏/后台也能触发 StopReceiver */
     private fun scheduleStop(atMs: Long) {
         try {
             val pi = PendingIntent.getBroadcast(
@@ -106,11 +106,20 @@ class RecorderService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+            val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                am.canScheduleExactAlarms() else true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canExact) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi)
-            else
-                am.setExact(AlarmManager.RTC_WAKEUP, atMs, pi)
+                Log.i(TAG, "ALARM_SET exact atMs=$atMs")
+            } else {
+                // 无精确闹钟权限：降级为非精确（可能延迟几分钟，但不至于完全失效）
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi)
+                else am.set(AlarmManager.RTC_WAKEUP, atMs, pi)
+                Log.w(TAG, "ALARM_SET inexact (no exact-alarm permission) atMs=$atMs")
+            }
         } catch (e: Exception) {
+            Log.e(TAG, "ALARM_SET_FAILED ${e.javaClass.simpleName}: ${e.message}")
             State.setError("定时结束设置失败: ${e.message}")
         }
     }

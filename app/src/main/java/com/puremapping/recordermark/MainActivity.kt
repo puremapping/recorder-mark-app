@@ -192,6 +192,13 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(isRec) {
             while (isRec) {
                 if (startAt > 0) elapsed = SystemClock.elapsedRealtime() - startAt
+                // Service 侧自行停止（定时结束/异常）时同步 UI 状态
+                if (!State.recording) {
+                    isRec = false
+                    markCount = State.marks.size
+                    resultText = State.resultMsg
+                    break
+                }
                 delay(200)
             }
         }
