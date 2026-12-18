@@ -68,6 +68,21 @@ object Storage {
 
     fun hasTreePermission(context: Context): Boolean = getTreeUri(context) != null
 
+    /** 向授权目录的文件追加一行（诊断日志用）。SAF 无 append：读到旧内容再整体重写。失败静默返回 null */
+    fun appendTextPublic(context: Context, name: String, line: String): String? {
+        return try {
+            val tree = getTreeUri(context) ?: return null
+            val dir = DocumentFile.fromTreeUri(context, tree) ?: return null
+            val f = dir.findFile(name)
+            val old = if (f != null && f.exists())
+                context.contentResolver.openInputStream(f.uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+            else ""
+            val newContent = old + line
+            val uri = writeTextToTree(context, name, newContent)
+            if (uri != null) "SAF:$name" else null
+        } catch (_: Exception) { null }
+    }
+
     /** 用 SAF 目录写文本文件，返回 uri 字符串；失败返回 null */
     fun writeTextToTree(context: Context, displayName: String, content: String): String? {
         val tree = getTreeUri(context) ?: return null

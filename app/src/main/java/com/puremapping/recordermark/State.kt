@@ -20,6 +20,8 @@ object State {
     /** 落盘实际位置（诊断用，界面显示） */
     var lastAudioPath: String = ""
     var lastMarksPath: String = ""
+    /** 定时结束设定结果（录音中 UI 显示用） */
+    var scheduledEndText: String = ""
 
     fun beginSession(name: String, safeName: String) {
         baseName = safeName
@@ -28,6 +30,7 @@ object State {
         errorMsg = ""
         lastAudioPath = ""
         lastMarksPath = ""
+        scheduledEndText = ""
     }
 
     fun setRecording(v: Boolean) { recording = v }
