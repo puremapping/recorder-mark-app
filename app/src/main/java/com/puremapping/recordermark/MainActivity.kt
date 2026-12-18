@@ -308,7 +308,13 @@ class MainActivity : ComponentActivity() {
                         letterSpacing = (-2).sp
                     )
 
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(6.dp))
+                    if (isRec && State.scheduledEndText.isNotBlank()) {
+                        Text(State.scheduledEndText, fontSize = 13.sp, color = MarkBlue)
+                        Spacer(Modifier.height(6.dp))
+                    }
+
+                    Spacer(Modifier.height(14.dp))
 
                     Waveform(recording = isRec)
                     Spacer(Modifier.height(24.dp))

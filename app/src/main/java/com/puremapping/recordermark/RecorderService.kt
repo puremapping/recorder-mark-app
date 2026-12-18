@@ -89,15 +89,18 @@ class RecorderService : Service() {
         if (chosen > 0L) {
             scheduledEndMs = chosen
             scheduleStop(chosen)
+            val endText = "已设定时结束：" + SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(chosen))
+            State.scheduledEndText = endText
+            State.setResult(endText)
         }
     }
 
     /** 用 AlarmManager 设精确闹钟；锁屏/后台也能触发 ACTION_STOP */
     private fun scheduleStop(atMs: Long) {
         try {
-            val pi = PendingIntent.getService(
+            val pi = PendingIntent.getBroadcast(
                 this, 3,
-                Intent(this, RecorderService::class.java).setAction(ACTION_STOP),
+                Intent(this, StopReceiver::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -114,9 +117,9 @@ class RecorderService : Service() {
         if (scheduledEndMs == 0L) return
         scheduledEndMs = 0L
         try {
-            val pi = PendingIntent.getService(
+            val pi = PendingIntent.getBroadcast(
                 this, 3,
-                Intent(this, RecorderService::class.java).setAction(ACTION_STOP),
+                Intent(this, StopReceiver::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             (getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pi)
