@@ -11,7 +11,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import org.json.JSONArray
@@ -30,6 +32,22 @@ class RecorderService : Service() {
     private var startedAtElapsed = 0L
     private var lastResultMsg = ""
     private var scheduledEndMs = 0L   // 定时结束时刻（wall clock），0=未设定
+    private val stopHandler = Handler(Looper.getMainLooper())
+    private val stopRunnable = Runnable {
+        if (scheduledEndMs > 0L && recorder != null) {
+            Log.i(TAG, "HANDLER_STOP fired")
+            writeDebugLog("handler_stop at=${System.currentTimeMillis()} scheduled=$scheduledEndMs")
+            stopRecording()
+        }
+    }
+
+    /** 把定时链路的关键时间戳写到公共目录，真机行为可离线取证 */
+    private fun writeDebugLog(line: String) {
+        try {
+            val ts = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault()).format(Date())
+            Storage.appendTextPublic(this, "timer_debug.log", "[$ts] $line\n")
+        } catch (_: Exception) {}
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -89,8 +107,15 @@ class RecorderService : Service() {
         }
         if (chosen > 0L) {
             scheduledEndMs = chosen
+            // 主机制：前台服务内 Handler 计时。录音期间服务必活（MediaRecorder 持资源，
+            // 系统必须保持 CPU 让录音继续），不依赖闹钟权限、不受省电批处理影响。
+            val delayMs = (chosen - System.currentTimeMillis()).coerceAtLeast(0L)
+            stopHandler.removeCallbacks(stopRunnable)
+            stopHandler.postDelayed(stopRunnable, delayMs)
+            Log.i(TAG, "TIMER_SET relativeMin=$relativeMin absoluteMs=$absoluteMs chosen=$chosen delayMs=$delayMs")
+            writeDebugLog("set relative=$relativeMin absolute=$absoluteMs chosen=$chosen delayMs=$delayMs")
+            // 兜底：闹钟（服务若被杀重建，handler 会丢，闹钟补停）
             scheduleStop(chosen)
-            Log.i(TAG, "TIMER_SET relativeMin=$relativeMin absoluteMs=$absoluteMs chosen=$chosen")
             val endText = "已设定时结束：" + SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(chosen))
             State.scheduledEndText = endText
             State.setResult(endText)
@@ -127,6 +152,8 @@ class RecorderService : Service() {
     private fun cancelScheduledStop() {
         if (scheduledEndMs == 0L) return
         scheduledEndMs = 0L
+        stopHandler.removeCallbacks(stopRunnable)
+        writeDebugLog("cancel")
         try {
             val pi = PendingIntent.getBroadcast(
                 this, 3,
